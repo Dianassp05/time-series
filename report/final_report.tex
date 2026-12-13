@@ -1,0 +1,610 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\captionsetup{font=small}
+
+% Parts of the work that are not finished yet
+\newcommand{\pending}[1]{\textcolor{red}{\textbf{[To be completed:} #1\textbf{]}}}
+
+\title{Monthly Supply of New Houses in the US\\[0.3em]
+\large Exploratory analysis, SARIMA modelling and forecasting (final report)}
+\author{Beatriz Fernandes Araújo Rodrigues Pereira, up202304769\\
+Cristiana Soraia Pereira Moreira da Silva, up202305464\\
+Diana Sofia da Silva Pereira, up202304476}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+This report analyses and forecasts the \emph{Monthly Supply of New Houses in the United States}
+(MSACSRNSA, January 1963 to August 2026), with the goal of forecasting the series 12 to 24 months
+ahead. The series combines a regular annual cycle with a dominant multi-year trend-cycle, strong
+persistence and a variance that grows with the level, which a log transformation largely stabilises.
+Following the Box-Jenkins procedure on a training period that excludes the last 24 months, two
+SARIMA models were selected: SARIMA$(1,0,1)\times(0,1,1)_{12}$ without drift and the airline model
+SARIMA$(0,1,1)\times(0,1,1)_{12}$. Both fit the training data almost equally well, but their
+forecasts of the 24 test months are very different: the airline model has an RMSE of 0.85 months,
+against 1.54 for the other model, and is preferred. Its accuracy is similar to that of an additive
+Holt-Winters forecast, so it does not clearly improve on a simpler method.
+\pending{one sentence with the forecast for September 2026 to August 2028 and its prediction intervals.}
+\end{abstract}
+
+\tableofcontents
+
+% =====================================================================
+\section{Introduction and data}
+% =====================================================================
+
+The series measures the ratio between the inventory of new houses for sale and the current monthly
+sales pace. It is expressed in months and tells how long the current inventory would take to sell if
+no new houses were built: low values mean a market that sells fast and high values a slow market. The
+data are produced by the U.S.\ Census Bureau and the U.S.\ Department of Housing and Urban Development
+(HUD) and were retrieved from FRED~\cite{fred}. They are monthly and not seasonally adjusted, and run
+from January 1963 to August 2026 (764 observations). The file has no duplicated dates, gaps or missing
+values, and all values are positive (minimum of 3.0 months), so no cleaning was needed and all 764
+observations are used (Table~\ref{tab:summary}). All computations were done in Python, in the
+accompanying notebook, which reproduces the \texttt{astsa} and \texttt{forecast} functions used in
+the course~\cite{shumway,fpp3}.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{cccccccc}
+\toprule
+$n$ & Mean & Std.\ dev. & Min & Q1 & Median & Q3 & Max \\
+\midrule
+764 & 6.23 & 1.93 & 3.00 & 4.80 & 5.90 & 7.30 & 14.40 \\
+\bottomrule
+\end{tabular}
+\caption{Summary statistics of the series (months).}
+\label{tab:summary}
+\end{table}
+
+We chose this series because of its long coverage and its relevance as an indicator of housing market
+conditions. Our central question is how the annual spring home-buying surges interact with long
+macroeconomic cycles, such as interest rate shifts and housing crashes, to affect housing inventory
+turnover. The forecasting objective is to predict the months' supply of new houses over the next 12 to
+24 months, which is useful for homebuilders, mortgage lenders and policymakers.
+
+% =====================================================================
+\section{Exploratory analysis}
+% =====================================================================
+
+\subsection{Main characteristics}
+
+Figure~\ref{fig:series} shows the series. It has no linear trend: its level moves in multi-year
+waves, staying around 4 months in the late 1990s and early 2000s, rising above 11 months after the
+2008 housing crash, falling again and rising once more in the 2020s. The highest value, 14.4 months,
+was reached in December 1974.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{series.png}
+\caption{Monthly supply of new houses in the US, January 1963 to August 2026.}
+\label{fig:series}
+\end{figure}
+
+On top of these waves there is a clear annual cycle with a period of 12 months. Supply falls in
+spring and early summer, when home buying accelerates, and rises towards the end of the year. In 49 of
+the 63 complete years the minimum falls between March and June, and in 59 of them the maximum falls
+between October and January, with monthly means from about 5.3 months in March to about 7.8 in
+December. The seasonal plot with each year's mean removed (Figure~\ref{fig:seasonal}, right) shows
+that this shape is similar across decades, while the size of the swings varies from year to year.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{seasonal.png}
+\caption{Seasonal plot of the raw values (left) and with each year's mean removed (right), one line
+per year.}
+\label{fig:seasonal}
+\end{figure}
+
+The variability is not constant either. The yearly standard deviation ranges from 0.4 months in 2000
+to 2.4 in 1973, with a calm period in 1997--2005 (about 0.6) and turbulent episodes in 1973--1975,
+2008--2009 and 2022. The largest month-to-month changes are about 3 months (February 1991, February
+2009 and May 2010). Together with the shifts in level around the housing crash and the 2022 rise in
+interest rates, these suggest possible structural breaks.
+
+\subsection{Dependence and decomposition}
+
+The dependence between observations is strong and persistent. The autocorrelation function
+(Figure~\ref{fig:acf}) starts at 0.91 at lag 1 and decays slowly, with bumps at lags 12, 24 and 36
+(0.68, 0.40 and 0.23) that reflect the annual cycle. The lag plots tell the same story: the points are
+tightly aligned at lag 1 ($r = 0.91$), spread out at lag 6 ($r = 0.50$) and tighten again at lag 12
+($r = 0.69$). The most important lags are therefore 1, for short-term persistence, and 12, for the
+seasonal cycle.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{acf.png}
+\caption{Autocorrelation function up to lag 48; the shaded area is the 95\% confidence band.}
+\label{fig:acf}
+\end{figure}
+
+An STL decomposition~\cite{stl} separates the series into trend, seasonal and remainder components
+(Figure~\ref{fig:stl}). The strength of each component, $1 - \mathrm{Var}(R)/\mathrm{Var}(C+R)$
+\cite{fpp3}, is 0.91 for the trend and 0.73 for the seasonality, so the trend-cycle carries most of the
+variation, moving between about 4 months in 2003 and 11 in 2008. The seasonal component is clear, but
+its peak-to-trough difference changes with the level: 2.2 months in 1997--2005, 2.6 in 2008--2015,
+3.1 in 2020--2026 and 4.2 in 1963--1990. The remainder is small but still correlated (0.47 at lag 1).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{stl.png}
+\caption{STL decomposition of the series into trend, seasonal and remainder components.}
+\label{fig:stl}
+\end{figure}
+
+\paragraph{Unusual observations.} Extreme values of the raw series mostly reflect the trend-cycle (for
+example, the 2008 crisis), so unusual observations were identified on the remainder of a robust STL
+decomposition of the log series. The remainder is not homogeneous (its standard deviation is about
+0.05 in 1997--2005 and 0.13 in 2020--2026), so the $1.5\times$IQR rule over-flags turbulent periods
+(57 months). Only the observations beyond $3\times$IQR are treated as extreme: 14 months, concentrated
+in 1974--1975, 1980 and above all 2020, the pandemic shock and the rebound in sales, plus isolated
+months in 1966, 1986 and 2010. They coincide with real economic episodes, so none was removed.
+
+\subsection{Transformation and differencing}
+
+Because the variability grows with the level, a log transformation was tested. On the original scale
+the yearly mean and the yearly standard deviation have a correlation of 0.72; after the log it falls to
+0.18 (Figure~\ref{fig:transform}). The Box-Cox parameter estimated by maximum likelihood is
+$\lambda = -0.32$, a slightly stronger transformation, but it overshoots (correlation of $-0.13$) and
+makes the seasonal amplitude less stable than the log (ratio between the largest and smallest period of
+1.72, against 1.62). The models are therefore fitted to $Y_t = \log(y_t)$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{transform.png}
+\caption{Log of the series (left) and yearly standard deviation against yearly mean for the original
+series (centre, $r = 0.72$) and the log series (right, $r = 0.18$).}
+\label{fig:transform}
+\end{figure}
+
+The first difference $\nabla y_t = y_t - y_{t-1}$ removes the slow level changes (lag 1
+autocorrelation from 0.91 to 0.10) but leaves the seasonality (0.51 at lag 12), while the seasonal
+difference $\nabla_{12} y_t = y_t - y_{t-12}$ removes the annual pattern ($-0.06$ at lag 12) but leaves
+the trend-cycle (0.85 at lag 1). With both, the series fluctuates around zero, with a variance of 0.66
+instead of 3.74, and a negative autocorrelation of $-0.41$ remains at lag 12, typical of a seasonal
+moving-average structure.
+
+% =====================================================================
+\section{Stationarity and differencing}
+% =====================================================================
+
+The last 24 months (September 2024 to August 2026) are kept as a test period for the forecast
+evaluation, and all models are fitted on the training period (January 1963 to August 2024, 740
+months). Following the course, the seasonal differences were chosen first with \texttt{nsdiffs}
+($D = 1$, seasonal strength above 0.64) and the regular ones afterwards with \texttt{ndiffs} on the
+seasonally differenced series ($d = 0$). The ADF test (null hypothesis: unit root) and the KPSS test
+(null hypothesis: stationarity) agree (Table~\ref{tab:tests}).
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccl}
+\toprule
+Series (training period) & Deterministic terms & ADF $p$ & KPSS $p$ & Reading \\
+\midrule
+$\log y_t$ & constant + trend & 0.071 & 0.033 & non-stationary \\
+$\nabla_{12}\log y_t$ & constant & 0.000 & $\geq 0.100$ & stationary \\
+$\nabla\nabla_{12}\log y_t$ & constant & 0.000 & $\geq 0.100$ & stationary \\
+\bottomrule
+\end{tabular}
+\caption{ADF and KPSS tests (KPSS $p$-values are truncated at 0.100).}
+\label{tab:tests}
+\end{table}
+
+However, the seasonally differenced series is very persistent (Figure~\ref{fig:differences}): its slow
+swings remain and its lag 1 autocorrelation is 0.86, so a regular unit root cannot be excluded. Two
+families are therefore considered, $d = 0$ and $d = 1$, always with $D = 1$. Information criteria are
+only compared within each family, because the differencing changes the data on which the likelihood is
+computed.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{differences.png}
+\caption{Log training series and its differences.}
+\label{fig:differences}
+\end{figure}
+
+% =====================================================================
+\section{Identification of candidate models}
+% =====================================================================
+
+The orders were read from the sample ACF and PACF of the two differenced series
+(Figure~\ref{fig:acfpacf}). For the PACF the 95\% bands are approximately $\pm 2/\sqrt{n} = \pm 0.074$
+($n = 728$ after the seasonal difference); for the ACF they follow Bartlett's formula and widen with
+the lag.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{acfpacf_d0.png}\\[0.5em]
+\includegraphics[width=\textwidth]{acfpacf_d1.png}
+\caption{Sample ACF and PACF of $\nabla_{12}\log y_t$ (top) and $\nabla\nabla_{12}\log y_t$ (bottom).
+Dotted lines mark the seasonal lags.}
+\label{fig:acfpacf}
+\end{figure}
+
+\paragraph{With $d = 0$,} the ACF decays slowly (0.86, 0.75, 0.66, \dots) and the PACF cuts off after
+lag 1 (0.86, then 0.08 at lag 2): an AR(1), possibly an AR(2). At the seasonal lags the PACF is
+negative ($-0.20$, $-0.07$ and $-0.09$ at lags 12, 24 and 36) with no clear cut-off, while the ACF
+stays small and inside its bands; the positive PACF values just after them (0.35, 0.27 and 0.17 at
+lags 13, 25 and 37) come from the combination of the AR(1) term with a seasonal term. This points to
+a seasonal MA(1), with a seasonal AR(1) kept as an alternative. The candidates are
+SARIMA$(1,0,0)\times(0,1,1)_{12}$, SARIMA$(2,0,0)\times(0,1,1)_{12}$ and
+SARIMA$(1,0,0)\times(1,1,0)_{12}$.
+
+\paragraph{With $d = 1$,} the ACF has one clear value at lag 1 ($-0.14$) and a single seasonal spike at
+lag 12 ($-0.44$); the small values at lags 4 and 11 (about $\pm 0.10$) are isolated and, with 48 lags,
+two or three values outside the bands are expected by chance. The PACF decays at the seasonal lags
+($-0.42$, $-0.32$, $-0.21$ at lags 12 to 36): an MA(1) and a seasonal MA(1). This is the
+\emph{airline model}, SARIMA$(0,1,1)\times(0,1,1)_{12}$. Since the PACF also cuts off after lag 1,
+SARIMA$(1,1,0)\times(0,1,1)_{12}$ and SARIMA$(1,1,1)\times(0,1,1)_{12}$ are also fitted.
+
+% =====================================================================
+\section{Estimation and selection}
+% =====================================================================
+
+Each model was estimated by maximum likelihood and checked as in the Box-Jenkins procedure: all the
+parameters must be significant ($p < 0.05$) and the residuals must be uncorrelated (residual ACF and
+Ljung-Box test). As in \texttt{astsa}'s \texttt{sarima}, models with one difference in total include a
+drift. Table~\ref{tab:fits} summarises the results.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lcrrccl}
+\toprule
+Model & $k$ & AICc & BIC & LB $p$ (lag 24) & Adequate? & Decision \\
+\midrule
+\multicolumn{7}{l}{\emph{One difference ($d = 0$, $D = 1$)}} \\
+$(1,0,0)\times(0,1,1)_{12}$ & 3 & $-1.9125$ & $-1.8874$ & 0.001 & no & residual correlation at lag 1 \\
+$(1,0,0)\times(1,1,0)_{12}$ & 3 & $-1.6534$ & $-1.6283$ & 0.000 & no & residual correlation at lag 24 \\
+$(2,0,0)\times(0,1,1)_{12}$ & 4 & $-1.9272$ & $-1.8957$ & 0.073 & drift n.s. & refit without drift \\
+$(1,0,1)\times(0,1,1)_{12}$ & 4 & $-1.9283$ & $-1.8969$ & 0.077 & drift n.s. & refit without drift \\
+$(2,0,0)\times(0,1,1)_{12}$, no drift & 3 & $-1.9297$ & $-1.9045$ & 0.095 & yes & equivalent alternative \\
+$(1,0,1)\times(0,1,1)_{12}$, no drift & 3 & $\mathbf{-1.9309}$ & $\mathbf{-1.9057}$ & 0.101 & yes & \textbf{chosen} \\
+\midrule
+\multicolumn{7}{l}{\emph{Two differences ($d = 1$, $D = 1$)}} \\
+$(0,1,1)\times(0,1,1)_{12}$ & 2 & $\mathbf{-1.9128}$ & $\mathbf{-1.8939}$ & 0.063 & yes & \textbf{chosen} \\
+$(1,1,0)\times(0,1,1)_{12}$ & 2 & $-1.9100$ & $-1.8911$ & 0.052 & yes & worse criteria \\
+$(1,1,1)\times(0,1,1)_{12}$ & 3 & $-1.9142$ & $-1.8890$ & 0.049 & borderline & AR/MA redundancy \\
+\bottomrule
+\end{tabular}
+\caption{Fitted models. $k$ = number of coefficients (including the drift); AICc and BIC divided by
+the number of observations, as in \texttt{astsa}; LB = Ljung-Box test on the standardized residuals;
+n.s.\ = not significant.}
+\label{tab:fits}
+\end{table}
+
+\paragraph{Rejected models.} SARIMA$(1,0,0)\times(0,1,1)_{12}$ leaves a negative correlation at lag 1
+in the residuals, so, following the Box-Jenkins cycle, a term was added in two ways:
+SARIMA$(2,0,0)\times(0,1,1)_{12}$ and a new candidate, SARIMA$(1,0,1)\times(0,1,1)_{12}$. The seasonal
+AR model fits much worse (residual variance 0.0110 against about 0.0082) and leaves correlation at
+lag 24, confirming a seasonal MA structure.
+
+\paragraph{Drift.} In every model with $d = 0$ the drift is far from significant ($p$-values between
+0.69 and 0.78), so the adequate models were refitted without it (as with \texttt{no.constant=TRUE} in
+the course). The other coefficients barely change and, with one parameter less, the AICc and BIC
+improve.
+
+\paragraph{Two differences.} SARIMA$(1,1,1)\times(0,1,1)_{12}$ has a slightly lower AICc than the
+airline model, but its AR and MA coefficients (0.45 and $-0.61$) have opposite signs and large standard
+errors (about 0.13): they partly cancel each other. Its BIC is higher and its Ljung-Box $p$-value is
+0.049, so the simpler airline model is preferred.
+
+\paragraph{Choice.} One model is kept from each family: SARIMA$(1,0,1)\times(0,1,1)_{12}$ without
+drift (lowest AICc and BIC with $d = 0$; the AR(2) version is only 0.0012 behind in AICc) and the
+airline model. On the training period their one-step fitted values have almost the same error (RMSE of
+0.607 and 0.614 months, MAPE of about 7.3\%, MASE of 0.73) and a correlation of 0.95 with the
+observations, so the data do not separate the two families and the choice is left to the forecast
+evaluation.
+
+% =====================================================================
+\section{The chosen models}
+% =====================================================================
+
+With $Y_t = \log(y_t)$ and standard errors in brackets, the two models are:
+
+\paragraph{SARIMA$(1,0,1)\times(0,1,1)_{12}$ without drift}
+\[
+(1 - \underset{(0.011)}{0.9578}\,B)(1 - B^{12})\,Y_t
+= (1 - \underset{(0.031)}{0.1503}\,B)(1 - \underset{(0.022)}{0.8931}\,B^{12})\,e_t,
+\qquad \hat\sigma_e^2 = 0.0082
+\]
+
+\paragraph{SARIMA$(0,1,1)\times(0,1,1)_{12}$ (airline model)}
+\[
+(1 - B)(1 - B^{12})\,Y_t
+= (1 - \underset{(0.029)}{0.1758}\,B)(1 - \underset{(0.022)}{0.8961}\,B^{12})\,e_t,
+\qquad \hat\sigma_e^2 = 0.0083
+\]
+
+All the coefficients are significant ($|t| > 4.9$). The \textbf{seasonal MA coefficient} (about
+$-0.89$) means that the seasonal pattern is close to an average of the same month over many years and
+changes very slowly. The \textbf{AR coefficient} of the first model (0.96) makes the year-on-year change
+very persistent: a shock loses only about 4\% of its effect per month, so half of it is still present
+after about 16 months, which captures the multi-year waves. Being close to 1, it explains why the
+airline model, with a unit root instead, is a close competitor. The small \textbf{regular MA} term
+($-0.15$ and $-0.18$) reverses part of a surprise in the following month, and $\hat\sigma_e \approx
+0.09$ means a typical one-month-ahead error of about 9\% of the level.
+
+Both models are \textbf{stationary and invertible}: all the roots of the AR and MA polynomials lie
+outside the unit circle, although close to it (Figure~\ref{fig:roots}). The AR root of the first model
+is $1/0.9578 = 1.04$, and the 12 roots of the seasonal MA polynomial have modulus 1.01 in both models,
+which suggests an almost deterministic seasonal pattern.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{roots.png}
+\caption{Inverse roots of the AR and MA polynomials of the chosen models, which must lie inside the
+unit circle.}
+\label{fig:roots}
+\end{figure}
+
+The \textbf{fitted values} of the two models are almost indistinguishable and follow the observations
+closely (Figure~\ref{fig:fitted}). They reproduce the annual cycle and the multi-year waves, and miss
+mainly sudden turning points, which a one-step prediction can only follow with a delay: in December
+2018 the supply jumped to 9.1 months, while both models predicted about 7.9.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fitted.png}
+\caption{Observed series and one-step fitted values of the two chosen models: whole training period
+(top) and September 2014 to August 2024 (bottom).}
+\label{fig:fitted}
+\end{figure}
+
+% =====================================================================
+\section{Residual diagnostics}
+% =====================================================================
+
+Figure~\ref{fig:residuals} and Table~\ref{tab:residuals} check whether the standardized residuals
+behave like white noise.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{residuals.png}
+\caption{Residual diagnostics of SARIMA$(1,0,1)\times(0,1,1)_{12}$ without drift (top) and of the
+airline model (bottom): standardized residuals, ACF, normal Q-Q plot and Ljung-Box $p$-values (dashed
+line at 0.05).}
+\label{fig:residuals}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrcccccccc}
+\toprule
+& & & \multicolumn{3}{c}{Ljung-Box $p$} & & & & \\
+\cmidrule(lr){4-6}
+Model & Mean & Std.\ dev. & lag 12 & lag 24 & lag 36 & Kurtosis & Jarque-Bera $p$ & $|z| > 3$ \\
+\midrule
+$(1,0,1)\times(0,1,1)_{12}$, no drift & 0.017 & 1.021 & 0.243 & 0.101 & 0.413 & 3.68 & 0.001 & 4 \\
+$(0,1,1)\times(0,1,1)_{12}$ & $-0.001$ & 1.021 & 0.260 & 0.063 & 0.302 & 3.77 & $< 0.001$ & 5 \\
+\bottomrule
+\end{tabular}
+\caption{Summary of the residual tests (standardized residuals).}
+\label{tab:residuals}
+\end{table}
+
+The residuals are centred on zero, with a standard deviation close to 1 and no visible change in
+variability. The ACF and PACF (up to lag 48, in the notebook) stay inside the bands at the first lags
+and at lags 24 and 36, with lag 12 just on the bound (0.075) for the first model; only isolated values
+at lags 16, 20 and 45 (about $\pm 0.10$) lie slightly outside, as expected by chance. The Ljung-Box
+$p$-values are above 0.05 at lags 12, 24 and 36, dipping just below only around lag 20 (minimum about
+0.04). The residuals are not exactly normal: the kurtosis is above 3 and the Q-Q plots depart from the
+line in the tails, because of a few large residuals (May 2010, February 1964, March 1986 and June
+2020, plus July 2013 for the airline model). They barely affect the estimates, but prediction intervals
+based on normal errors should be read with caution.
+
+% =====================================================================
+\section{Forecast evaluation}
+% =====================================================================
+
+The two chosen models are compared on the 24 test months (September 2024 to August 2026), which were
+not used to fit them. All forecasts are evaluated in months: the SARIMA forecasts are transformed back
+with $\exp$, which gives the median of the forecast distribution. With errors
+$e_t = y_t - \hat y_t$, the measures are the mean error (ME, which shows bias), the mean absolute error
+(MAE), the root mean squared error (RMSE), the mean absolute percentage error (MAPE) and the mean
+absolute scaled error (MASE), which divides the MAE by the in-sample MAE of the naive forecast, so a
+value below 1 beats that benchmark.
+
+Two kinds of forecasts are made, and they are only compared within each kind:
+\begin{itemize}
+  \item \textbf{Fixed origin (1 to 24 months ahead).} The models fitted on the training period forecast
+  all 24 test months from August 2024. The SARIMA models are compared with four baselines: the naive
+  forecast (the last observed value), the seasonal naive forecast (the same month of the last observed
+  year), and Holt-Winters with a damped additive trend and an additive or a multiplicative seasonal
+  component, fitted on the original series.
+  \item \textbf{One step ahead.} The SARIMA models are re-estimated every month of the test period and
+  forecast only the next month, with an expanding window (all observations up to the previous month)
+  or a rolling window of fixed length (740 months). They are compared with the one-step naive and
+  seasonal naive forecasts, which repeat the observed value of the previous month or of the same month
+  one year before.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{llrrrrr}
+\toprule
+Horizon & Forecast & ME & MAE & RMSE & MAPE (\%) & MASE \\
+\midrule
+\multirow{6}{*}{\shortstack[l]{Fixed origin\\(1 to 24 months)}}
+& Holt-Winters (additive)                & 0.486 & 0.614 & 0.846 & 6.51  & 0.98 \\
+& SARIMA$(0,1,1)\times(0,1,1)_{12}$      & 0.307 & 0.728 & 0.850 & 8.00  & 1.16 \\
+& Holt-Winters (multiplicative)          & 0.583 & 0.732 & 0.923 & 7.91  & 1.17 \\
+& Naive                                  & 0.375 & 0.675 & 0.928 & 7.25  & 1.08 \\
+& Seasonal naive                         & 0.658 & 0.883 & 1.059 & 9.74  & 1.41 \\
+& SARIMA$(1,0,1)\times(0,1,1)_{12}$, no drift & 1.309 & 1.369 & 1.540 & 15.32 & 2.19 \\
+\midrule
+\multirow{6}{*}{One step ahead}
+& Seasonal naive                         & 0.288    & 0.637 & 0.814 & 7.08 & 1.02 \\
+& SARIMA$(1,0,1)\times(0,1,1)_{12}$, no drift, expanding & 0.117 & 0.804 & 1.008 & 8.75 & 1.29 \\
+& SARIMA$(1,0,1)\times(0,1,1)_{12}$, no drift, rolling   & 0.115 & 0.809 & 1.013 & 8.79 & 1.29 \\
+& SARIMA$(0,1,1)\times(0,1,1)_{12}$, expanding & $-0.030$ & 0.830 & 1.022 & 9.08 & 1.33 \\
+& SARIMA$(0,1,1)\times(0,1,1)_{12}$, rolling   & $-0.029$ & 0.834 & 1.027 & 9.12 & 1.33 \\
+& Naive                                  & 0.000    & 0.833 & 1.034 & 9.20 & 1.33 \\
+\bottomrule
+\end{tabular}
+\caption{Accuracy on the 24 test months (months), ranked by RMSE within each horizon.}
+\label{tab:accuracy}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{forecasts.png}
+\caption{Forecasts of the test period from a fixed origin (top) and one step ahead (bottom), with the
+last five years of the training period.}
+\label{fig:forecasts}
+\end{figure}
+
+\paragraph{Fixed origin.} Although the two chosen models fitted the training data almost equally well,
+their forecasts are very different (Table~\ref{tab:accuracy}, Figure~\ref{fig:forecasts}). The airline
+model has an RMSE of 0.85 months and a MAPE of 8.0\%, whereas SARIMA$(1,0,1)\times(0,1,1)_{12}$ without
+drift has an RMSE of 1.54 months and a MAPE of 15.3\%, worse than any baseline. Its mean error of 1.31
+months shows that it forecasts systematically below the observed values: without the regular
+difference, the model pulls the level back towards that of the previous years, which in 2023 were
+lower. Since the objective is to forecast 12 to 24 months ahead, this comparison is the most relevant
+one, and it favours the model with $d = 1$.
+
+The airline model does not, however, clearly outperform the simple methods. Its RMSE is practically
+the same as that of the additive Holt-Winters (0.850 against 0.846), which is the best baseline and has
+a lower MAE (0.61 against 0.73 months) and MAPE (6.5\%), although a larger bias (0.49 against 0.31
+months). It improves on the naive forecast in RMSE (0.85 against 0.93), but not in MAE or MAPE. Among
+the baselines, the additive Holt-Winters does better than the multiplicative one, even though the
+exploratory analysis suggested that the seasonal effect grows with the level. It is also the only
+fixed-origin forecast with a MASE below 1. The MASE values above 1 partly reflect a test period that is
+more irregular than the training period: the average month-to-month change is 0.86 months in the test
+period, against 0.63 in the training period.
+
+\paragraph{Error by horizon.} Table~\ref{tab:horizon} separates the first and the second year of the
+test period. The errors do not grow systematically with the horizon: the RMSE of the airline model goes
+from 0.88 to 0.82 months and that of the additive Holt-Winters from 0.90 to 0.78, so each of them is
+ahead in one of the years, while the Holt-Winters keeps the lower MAE in both. The model with $d = 0$ is
+the worst in both years and deteriorates the most, with an RMSE that rises from 1.37 to 1.69. Each year
+has only 12 observations and a single forecast origin, so small differences should be read with
+caution.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{MAE} & \multicolumn{2}{c}{RMSE} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Forecast (fixed origin) & Months 1--12 & Months 13--24 & Months 1--12 & Months 13--24 \\
+\midrule
+SARIMA$(0,1,1)\times(0,1,1)_{12}$           & 0.76 & 0.70 & 0.88 & 0.82 \\
+Holt-Winters (additive)                     & 0.68 & 0.55 & 0.90 & 0.78 \\
+Holt-Winters (multiplicative)               & 0.78 & 0.68 & 0.97 & 0.87 \\
+Seasonal naive                              & 0.81 & 0.96 & 0.97 & 1.14 \\
+Naive                                       & 0.76 & 0.59 & 1.01 & 0.84 \\
+SARIMA$(1,0,1)\times(0,1,1)_{12}$, no drift & 1.24 & 1.50 & 1.37 & 1.69 \\
+\bottomrule
+\end{tabular}
+\caption{Errors of the fixed-origin forecasts in the first and second year of the test period (months).}
+\label{tab:horizon}
+\end{table}
+
+\paragraph{One step ahead.} The one-step forecasts give a different picture, although their errors are
+not comparable with those above because the task is different. The two SARIMA models are practically
+tied, with an RMSE between 1.01 and 1.03 months, and the expanding and rolling windows give almost the
+same results, so dropping the oldest observations does not help. Neither model is much better than the
+one-step naive forecast (1.03), and both are worse than the one-step seasonal naive (0.81).
+
+Overall, the airline model SARIMA$(0,1,1)\times(0,1,1)_{12}$ is the better of the two SARIMA models for
+the forecasting objective, with an accuracy similar to that of the additive Holt-Winters.
+
+\subsection{Prediction intervals on the test period}
+
+\pending{80\% and 95\% prediction intervals of the fixed-origin SARIMA forecasts on the test period
+(figure), and their coverage: the percentage of the 24 test months that fall inside each interval,
+compared with the nominal 80\% and 95\% and related to the heavy tails of the residuals
+(Section~7).}
+
+% =====================================================================
+\section{Forecasts for September 2026 to August 2028}
+% =====================================================================
+
+\pending{the airline model refitted on the whole series (January 1963 to August 2026) and its forecasts
+for the next 24 months, with 80\% and 95\% prediction intervals: figure, table of the forecast values
+and a short reading of the expected level and seasonal pattern.}
+
+% =====================================================================
+\section{Conclusions}
+% =====================================================================
+
+The monthly supply of new houses combines a regular annual cycle with long, irregular waves. Supply is
+lowest in spring and highest in late autumn and winter, the seasonal component has a strength of 0.73,
+and the trend-cycle, tied to the macroeconomic cycle, is the dominant component (strength 0.91). The
+variability grows with the level, and the log transformation largely removes this link, so the models
+were fitted on the log scale. Only 14 months are extreme once trend and seasonality are removed, mostly
+in 1974--1975, 1980 and 2020, and they were kept in the data.
+
+One seasonal difference makes the log series stationary, but the seasonally differenced series is very
+persistent, so two families of SARIMA models were considered. Following the Box-Jenkins procedure, two
+adequate models were selected: SARIMA$(1,0,1)\times(0,1,1)_{12}$ without drift (AICc $-1.9309$) and the
+airline model SARIMA$(0,1,1)\times(0,1,1)_{12}$ (AICc $-1.9128$). Both have significant coefficients,
+are stationary and invertible, fit the training data almost equally well (RMSE of 0.607 and 0.614
+months) and leave uncorrelated residuals with heavier tails than a normal distribution.
+
+The forecasts of the last 24 months separate the two models. From a fixed origin, the airline model has
+an RMSE of 0.85 months and a MAPE of 8.0\%, against 1.54 months and 15.3\% for the model with $d = 0$,
+which forecasts systematically below the observed values. The airline model is therefore preferred.
+Its accuracy is, however, similar to that of the additive Holt-Winters, so it does not clearly improve
+on a simpler method, and one step ahead neither SARIMA model beats the seasonal naive forecast.
+\pending{the forecast for September 2026 to August 2028 with its 80\% and 95\% prediction intervals,
+and how many test observations fall inside those intervals.}
+
+As for the central question, the annual spring surge and the long-term cycles are linked through the
+level of the series. Supply usually reaches its lowest values in spring, and the size of the seasonal
+swings grows with the level, so the same seasonal pattern is wider when supply is high, as in housing
+downturns, than when it is low. On the log scale this link largely disappears, which indicates that the
+seasonal effect is better described as proportional to the level than as a fixed number of months,
+although its amplitude is still not constant over time. The analysis uses only the series itself, so
+the role of interest rates or other economic variables cannot be assessed.
+
+The analysis has some limitations. Unusual events, such as the housing crisis and the 2020 shock, are
+not modelled: a few isolated months have large residuals, so prediction intervals based on normal
+errors should be read with caution. The forecast evaluation relies on a single test period of 24 months
+and a single forecast origin, so small differences between methods may not hold in other periods.
+Intervention terms for the largest shocks, bootstrap prediction intervals and a model with fixed
+seasonal effects, suggested by the seasonal MA coefficient close to $-1$, are possible extensions.
+
+% =====================================================================
+\begin{thebibliography}{9}
+
+\bibitem{fred}
+U.S. Census Bureau and U.S. Department of Housing and Urban Development, \emph{Monthly Supply of New
+Houses in the United States} [MSACSRNSA], retrieved from FRED, Federal Reserve Bank of St.\ Louis.
+\url{https://fred.stlouisfed.org/series/MSACSRNSA}.
+
+\bibitem{shumway}
+R. H. Shumway and D. S. Stoffer, \emph{Time Series Analysis Using the R Statistical Package (tsaEZ)},
+Free Dog Publishing, 2018.
+
+\bibitem{fpp3}
+R. J. Hyndman and G. Athanasopoulos, \emph{Forecasting: Principles and Practice}, 3rd edition, OTexts,
+2021.
+
+\bibitem{stl}
+R. B. Cleveland, W. S. Cleveland, J. E. McRae and I. Terpenning, STL: A seasonal-trend decomposition
+procedure based on loess, \emph{Journal of Official Statistics}, 6(1):3--73, 1990.
+
+\end{thebibliography}
+
+\end{document}
